@@ -17,52 +17,45 @@ function posteriorOrders(sorted) {
   sampleCache.set(sorted,orders);
   return orders;
 }
-function selectPair(sorted, assignments, history, count) {
-  if(sorted.length<2)return null;
-  const played=new Map(),recent=new Map();
-  history.forEach((match,i)=>{
-    const key=pairKey(match.aId,match.bId);
-    if(!match.skipped)played.set(key,(played.get(key)||0)+1);
-    recent.set(key,i);
+function selectPair(sorted, history, count) {
+  if (sorted.length < 2) return null;
+  const played = new Map(), recent = new Map();
+  history.forEach((match, i) => {
+    const key = pairKey(match.aId, match.bId);
+    if (!match.skipped) played.set(key, (played.get(key) || 0) + 1);
+    recent.set(key, i);
   });
-  const favorites=Math.max(12,Math.min(100,Math.ceil(sorted.length*0.12)));
-  const coldStart=sorted.some(film=>film.priorVariance>1&&film.games===0);
-  const exploration=coldStart?count%2===0:count%10>=8;
-  const favoriteTurn=coldStart?count%2===1:count%10<5;
-  const optimisticRank=new Map([...sorted].sort((a,b)=>(b.mu+Math.sqrt(b.variance))-(a.mu+Math.sqrt(a.variance))).map((film,index)=>[film.id,index]));
-  let targets;
-  if(exploration) {
-    targets=[...sorted].sort((a,b)=>a.games-b.games||a.mu-b.mu).slice(0,8);
-  } else {
-    targets=sorted.map((film,i)=>{
-      const assignment=assignments.get(film.id);
-      const relevance=favoriteTurn?Math.exp(-optimisticRank.get(film.id)/favorites):1+2*(assignment.rating/5)**2;
-      const ambiguity=favoriteTurn?4*assignment.topFourProbability*(1-assignment.topFourProbability)+0.2*(1-assignment.probability):1-assignment.probability;
-      return {film,priority:relevance*(0.04+ambiguity)*Math.sqrt(film.variance)/(1+0.15*film.games)};
-    }).sort((a,b)=>b.priority-a.priority).slice(0,12).map(item=>item.film);
-  }
-  let best=null;
-  for(const target of targets) {
-    const opponents=sorted.filter(film=>film.id!==target.id).map(film=>({film,distance:Math.abs(film.mu-target.mu)})).sort((a,b)=>a.distance-b.distance||a.film.variance-b.film.variance).slice(0,24);
-    for(const {film:opponent} of opponents) {
-      const key=pairKey(target.id,opponent.id);
-      const repeats=played.get(key)||0;
-      if(history.length-(recent.get(key)??-100000)<Math.min(30,sorted.length*2))continue;
-      const {information}=observation(target,opponent);
-      const a=assignments.get(target.id),b=assignments.get(opponent.id);
-      const tierBenefit=0.1+(1-a.probability)+(1-b.probability)+Number(a.rating!==b.rating)*0.5;
-      const topBenefit=0.1+4*a.topFourProbability*(1-a.topFourProbability)+4*b.topFourProbability*(1-b.topFourProbability);
-      const benefit=favoriteTurn?topBenefit+0.15*tierBenefit:tierBenefit;
-      const anchor=1+0.1/(0.1+opponent.variance);
-      const score=information*(target.variance+opponent.variance)*benefit*anchor/(1+repeats)**2;
-      if(!best||score>best.score)best={left:target,right:opponent,score};
+
+  // Gaussian entropy gain is 0.5 * log1p(weight * information * variance).
+  // Its argument peaks at equal means for fixed variance, and that peak
+  // increases with variance. Visit high variances first to prune safely.
+  const candidates = [...sorted].sort((a, b) => b.variance - a.variance);
+  const cooldown = Math.min(30, sorted.length * 2);
+  let best = null, fallback = null;
+  for (let i = 0; i < candidates.length - 1; i++) {
+    const left = candidates[i];
+    if (best && observation(left, left).information * 2 * left.variance <= best.score) break;
+    for (let j = i + 1; j < candidates.length; j++) {
+      const right = candidates[j];
+      const variance = left.variance + right.variance;
+      if (best && observation(left, {...right, mu: left.mu}).information * variance <= best.score) break;
+      const raw = observation(left, right).information * variance;
+      if (best && raw <= best.score) continue;
+      const key = pairKey(left.id, right.id);
+      const score = raw / Math.sqrt(1 + (played.get(key) || 0));
+      const age = history.length - (recent.get(key) ?? -Infinity);
+      if (age >= cooldown) {
+        if (!best || score > best.score) best = {left, right, score};
+      } else if (!fallback || age > fallback.age) {
+        // Tiny libraries can exhaust the window. Avoid immediately repeating a skip.
+        fallback = {left, right, age};
+      }
     }
   }
-  // Very small libraries may exhaust the recency window; permit a revisit.
-  if(!best){const index=count%(sorted.length-1);best={left:sorted[index],right:sorted[index+1]};}
-  return count%2?{left:best.right,right:best.left}:best;
+  const {left, right} = best || fallback;
+  return count % 2 ? {left: right, right: left} : {left, right};
 }
-export function analyzeRanking(films, quotas, history=[], {presorted=false,confidenceLevel=DEFAULT_CONFIDENCE,budgetMinutes=60}={}) {
+export function analyzeRanking(films, quotas, history=[], {presorted=false,confidenceLevel=DEFAULT_CONFIDENCE,budgetMinutes=60,includeTopFour=false}={}) {
   const sorted=presorted?films:sortFilms(films);
   const assignments=new Map(),tiers=[],tierAtRank=[];
   let cursor=0;
@@ -105,9 +98,9 @@ export function analyzeRanking(films, quotas, history=[], {presorted=false,confi
   const confidence=sorted.length?pct(1-expectedMisplacements/sorted.length):0;
   const expectedStarError=sorted.length?[...assignments.values()].reduce((sum,a)=>sum+a.expectedStarError,0)/sorted.length:0;
   const budget=Math.max(1,Math.round((Number.isFinite(budgetMinutes)?Math.max(5,Math.min(180,budgetMinutes)):60)*20));
-  const targetReached=sorted.length>0&&1-expectedMisplacements/sorted.length>=target&&expectedTopFourMissing<=top.length*(1-target);
+  const targetReached=sorted.length>0&&1-expectedMisplacements/sorted.length>=target&&(!includeTopFour||expectedTopFourMissing<=top.length*(1-target));
   const budgetReached=count>=budget;
-  const nextPair=targetReached||budgetReached?null:selectPair(sorted,assignments,history,count);
-  const stage=budgetReached?'Time budget reached. Export your current ranking or increase the budget.':targetReached?'Your model accuracy targets are reached. Results are ready to export.':`Improving favorites and tier placements. About ${Math.round(expectedMisplacements)} films may be in a different tier under the model.`;
-  return {sorted,quotas,assignments,tiers,confidence,confidenceLevel:target*100,expectedMisplacements,expectedStarError,expectedTopFourMissing,topFourConfidence,topFourFinal:topFourConfidence>=target*100,topFourCount:top.length,confirmedCount:sorted.filter(film=>assignments.get(film.id).confirmed).length,nextPair,stage,targetReached,budgetReached,comparisonCount:count,comparisonBudget:budget,remainingMinutes:Math.max(0,(budget-count)/20)};
+  const nextPair=targetReached||budgetReached?null:selectPair(sorted,history,count);
+  const stage=budgetReached?'Time budget reached. Export your current ranking or increase the budget.':targetReached?'Your model accuracy targets are reached. Results are ready to export.':`Refining the ranking. About ${Math.round(expectedMisplacements)} films may be in a different tier under the model.`;
+  return {includeTopFour,sorted,quotas,assignments,tiers,confidence,confidenceLevel:target*100,expectedMisplacements,expectedStarError,expectedTopFourMissing,topFourConfidence,topFourFinal:topFourConfidence>=target*100,topFourCount:top.length,confirmedCount:sorted.filter(film=>assignments.get(film.id).confirmed).length,nextPair,stage,targetReached,budgetReached,comparisonCount:count,comparisonBudget:budget,remainingMinutes:Math.max(0,(budget-count)/20)};
 }
