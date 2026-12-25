@@ -1,16 +1,16 @@
 # Letterboxd Distribution Designer
 
-Shape a target rating curve, import your Letterboxd CSV, answer comparisons, and export a probabilistic ranking at any time. The app gives favorites extra attention while maintaining broad coverage of the library.
+Shape a target rating curve, import your Letterboxd CSV, answer comparisons, and export a probabilistic ranking at any time. Each comparison aims to reduce uncertainty about film preferences.
 
 Everything runs in your browser. CSV data, answers, and preferences remain local. This project is independently made and is not affiliated with Letterboxd.
 
 ## Quick start
 
-Download the repository ZIP, unzip it, and open `letterboxd-distribution-designer.html`. No server or installation is required. The standalone file is rebuilt from the source.
+Download the repository ZIP, unzip it, and open `letterboxd-distribution-designer.html`. No server or installation is required. For the latest pairing and optional top-four settings, rebuild this file with `npm run build:standalone` first.
 
 1. Shape the target curve and select whole-star or half-star bins.
 2. Upload `ratings.csv`, `watched.csv`, or `diary.csv`. Imported ratings provide useful prior information when available; `ratings.csv` is the recommended source for the time-budget goal.
-3. Choose a time budget and target model tier accuracy.
+3. Choose a time budget and target model tier accuracy. Optionally enable **Include top four in results and CSV**. This preference is saved locally.
 4. Pick the film you prefer. Left/right arrow keys also work. Use Undo for accidental picks or Skip when you cannot decide.
 5. Export whenever the ranking is useful. Reaching the time budget makes results available without claiming that the accuracy target was reached.
 
@@ -20,11 +20,11 @@ The 1,200–3,600-answer quality goal is intended for an **imported, pre-seeded 
 
 The default budget is **60 minutes = 1,200 answered comparisons**, assuming three seconds per answer. The slider allows 5–180 minutes, up to **3,600 answers**. Pauses and skipped questions are outside this estimate. Increase the budget to continue an existing session.
 
-The quality target defaults to 90%. For each film, the app estimates the probability that it belongs in its currently assigned tier. Summing `1 - probability` gives the **expected number of misplaced films under the model**. The quality target is reached when average tier accuracy and average top-four membership probability both meet the target. The session stops when either the quality target or the time budget is reached. These are reported as different outcomes.
+The quality target defaults to 90%. For each film, the app estimates the probability that it belongs in its currently assigned tier. Summing `1 - probability` gives the **expected number of misplaced films under the model**. The quality target uses average tier accuracy. With top four enabled, average top-four membership probability must also meet the target. The session stops when either the quality target or the time budget is reached. These are reported as different outcomes.
 
 Unlike a strict interval-containment rule, this allows some uncertainty to remain. The budget controls effort; achievable accuracy depends on imported ratings, answer consistency, and how similar the films are. A target is an aspiration, not a promise of real-world accuracy. Without imported ratings, 1,200–3,600 answers generally support a much coarser global ranking than they do with informative priors.
 
-Results include a point rank, expected rank, model rank range (5th–95th percentiles), probabilities for every tier, and top-four membership probability. The four favorites are ordered by estimated preference; the stopping target concerns their membership, not certainty in their exact internal order. All probabilities remain provisional and can change with later evidence.
+Results include a point rank, expected rank, model rank range (5th–95th percentiles), probabilities for every tier, and optionally top-four membership probability. The four favorites are ordered by estimated preference; the stopping target concerns their membership, not certainty in their exact internal order. All probabilities remain provisional and can change with later evidence.
 
 ## Imperfect answers and the preference model
 
@@ -36,7 +36,7 @@ Imported ratings seed a normal prior with mean `(stars - 3) * 1.5` and standard 
 
 The posterior approximation ignores correlations and uses fixed noise/prior assumptions. Its probabilities are **model estimates, not calibrated guarantees**. The app samples 64 approximate posterior score orders, fills the target quotas in each, and estimates tier probabilities and rank ranges. Common random numbers make unchanged state reproducible. Changing the curve reuses the sampled orders instead of sorting the library again for every pointer movement.
 
-Pair selection normally allocates 50% of turns to favorites/top-four uncertainty, 30% to important tier boundaries, and 20% to neglected films. Optimistic score estimates keep uncertain favorites eligible. During an unseeded cold start, half the turns go to coverage until every film has been considered. Opponents are chosen near the target's score using expected information and decision relevance, with a modest preference for reliable anchors and strong penalties for repeated/recent pairs. This is a practical acquisition heuristic, not a theorem of optimal sample efficiency.
+Each turn selects the eligible pair with the largest approximate information gain about preference scores. Under the Gaussian approximation, the estimated entropy reduction in nats is `0.5 * log1p(information * (varianceA + varianceB) / sqrt(1 + previousAnswersForPair))`. The model favors uncertain films with competitive matchups. Top-four settings and tier boundaries do not affect this score. Recently shown pairs (including skips) cool down for up to 30 turns. If every pair is cooling down, the least recently shown pair returns.
 
 Background: [active top-K ranking with noisy comparisons](https://proceedings.mlr.press/v70/mohajer17a.html). This implementation is an application-specific approximate model and does not inherit that paper's recovery guarantees.
 
@@ -73,7 +73,7 @@ npm test
 npm run build:standalone
 ```
 
-The tests cover contradictory answers, correction of early mistakes, repeat-evidence discounting, exact replay across global-refit boundaries, legacy migration, budget stops, exploration, posterior probability identities, full tier distributions, pagination, and rendered controls and palette values.
+The tests cover contradictory answers, correction of early mistakes, repeat-evidence discounting, exact replay across global-refit boundaries, legacy migration, budget stops, optional top-four targets, information gain, posterior probability identities, full tier distributions, pagination, and rendered controls and palette values.
 
 ```bash
 npm run benchmark
@@ -86,7 +86,7 @@ The performance benchmark separates fresh-posterior computation from cached curv
 
 Simulated users answer probabilistically: `0.05 + 0.9 * sigmoid(true score difference / 0.35)`. True scores, prior rating errors, and names are generated from independent seeded draws; names carry no ranking information. The seeded scenario corrupts 15% of imported ratings by half a star, the weak scenario corrupts 40% and adds occasional large errors, and the unseeded scenario supplies no rating priors. The benchmark reports exact tier accuracy, accuracy within half a star, exact top-four/top-20 membership overlap, model estimates, and coverage separately. These are development simulations, not real-user or calibrated coverage validation. Quality can fluctuate after noisy answers; additional comparisons do not guarantee that every metric improves monotonically.
 
-See `docs/benchmark-results.md` for the measured checkpoints and limitations. Performance figures describe computation rather than browser frame rate. Visual browser verification remains separate from rendered-markup tests.
+The recorded benchmarks predate information-based pairing. See `docs/benchmark-results.md` for the measured checkpoints and limitations. Performance figures describe computation rather than browser frame rate. Visual browser verification remains separate from rendered-markup tests.
 
 ## License
 
