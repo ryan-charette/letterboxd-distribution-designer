@@ -98,11 +98,26 @@ test('a model quality target stops on aggregate expected loss, not every film',(
  assert.equal(ranking.comparisonCount,0);
 });
 
-test('an exploration turn includes a neglected low-rated film',()=>{
- const films=Array.from({length:100},(_,i)=>({...film(`film-${i}`,i<20?5:1),games:i<99?5:0}));
- const history=Array.from({length:8},()=>({aId:'film-0',bId:'film-1',winnerId:'film-0',loserId:'film-1'}));
- const ranking=analyzeRanking(films,[{rating:5,quota:20},{rating:1,quota:80}],history,{confidenceLevel:99});
- assert.ok([ranking.nextPair.left.id,ranking.nextPair.right.id].includes('film-99'));
+test('top four is an optional stopping condition',()=>{
+ const films='abcdefgh'.split('').map(id=>film(id));
+ const single=[{rating:3,quota:8}];
+ assert.equal(analyzeRanking(films,single).targetReached,true);
+ const enabled=analyzeRanking(films,single,[],{includeTopFour:true});
+ assert.equal(enabled.targetReached,false);
+ assert.ok(enabled.nextPair);
+});
+
+test('pairing maximizes model information regardless of top-four setting',()=>{
+ const films=Array.from({length:50},(_,i)=>({...film(String(i)),mu:i/10,variance:.1+i%7/5}));
+ const buckets=[{rating:4,quota:25},{rating:2,quota:25}];
+ const gain=(a,b)=>observation(a,b).information*(a.variance+b.variance);
+ const maximum=Math.max(...films.flatMap((a,i)=>films.slice(i+1).map(b=>gain(a,b))));
+ for(const includeTopFour of [true,false]){
+   const {left,right}=analyzeRanking(films,buckets,[],{includeTopFour}).nextPair;
+   assert.ok(Math.abs(gain(left,right)-maximum)<1e-12);
+   const next=analyzeRanking(films,buckets,[{aId:left.id,bId:right.id,skipped:true}]).nextPair;
+   assert.ok(![left,right].includes(next.left)||![left,right].includes(next.right));
+ }
 });
 
 test('partial results exist immediately and tiny libraries behave sensibly',()=>{
