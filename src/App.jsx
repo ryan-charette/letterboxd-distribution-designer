@@ -509,7 +509,7 @@ function UploadPanel({ onChooseFile, onDropFile, seedFromExistingRatings, setSee
   );
 }
 
-function FilmChoiceCard({ film, assignment, onPick, side }) {
+function FilmChoiceCard({ includeTopFour, film, assignment, onPick, side }) {
   return (
     <button
       type="button"
@@ -547,7 +547,7 @@ function FilmChoiceCard({ film, assignment, onPick, side }) {
             <div className="mt-1 text-sm font-semibold text-slate-100">#{assignment?.rank ?? "-"}</div>
           </div>
         </div>
-        <p className="mt-3 text-xs text-slate-500">Top-four membership estimate: {assignment?.topFourConfidence}%. You can revise any answer with Undo.</p>
+        <p className="mt-3 text-xs text-slate-500">{includeTopFour && `Top-four membership estimate: ${assignment?.topFourConfidence}%. `}You can revise any answer with Undo.</p>
       </div>
     </button>
   );
@@ -559,12 +559,17 @@ function persistSession(snapshot) {
   catch { /* Storage may be unavailable or full. */ }
 }
 
-export function ConfidenceControl({confidenceLevel, onChange, budgetMinutes = 60, onBudgetChange = () => {}}) {
+export function ConfidenceControl({includeTopFour, onTopFourChange, confidenceLevel, onChange, budgetMinutes = 60, onBudgetChange = () => {}}) {
   return <section className="rounded-lg border border-slate-800 bg-[#202830] p-5 space-y-4">
     <div>
       <label htmlFor="quality-target" className="flex justify-between text-sm font-semibold"><span>Target model tier accuracy</span><span>{confidenceLevel}%</span></label>
       <input id="quality-target" type="range" min="70" max="99" step="1" value={confidenceLevel} onChange={event=>onChange(Number(event.target.value))} className="mt-3 w-full accent-brand-400" aria-describedby="quality-help" />
-      <p id="quality-help" className="text-xs leading-5 text-slate-400">Aim for at most {100-confidenceLevel}% expected misplaced films, plus a similar target for top-four membership. These are approximate model estimates, not guarantees. Export useful results at any time.</p>
+      <p id="quality-help" className="text-xs leading-5 text-slate-400">Aim for at most {100-confidenceLevel}% expected misplaced films. These are approximate model estimates, not guarantees. Export useful results at any time.</p>
+      <label className="mt-3 flex items-center gap-2 text-sm text-slate-100">
+        <input type="checkbox" checked={includeTopFour} onChange={event=>onTopFourChange(event.target.checked)} className="accent-brand-400" />
+        Include top four in results and CSV
+      </label>
+      <p className="text-xs leading-5 text-slate-400">When enabled, the same accuracy target also applies to average top-four membership.</p>
     </div>
     <div>
       <label htmlFor="time-budget" className="flex justify-between text-sm font-semibold"><span>Time budget</span><span>{budgetMinutes} minutes · {budgetMinutes*20} comparisons</span></label>
@@ -598,8 +603,10 @@ export const ResultsTable = React.memo(function ResultsTable({ ranking, pending 
       Year: film.year,
       "Assigned Rating": assignments.get(film.id)?.rating,
       "Meets Model Tier Target": assignments.get(film.id)?.confirmed ? "Yes" : "No",
-      "Top Four Position": assignments.get(film.id)?.rank <= 4 ? assignments.get(film.id)?.rank : "",
-      "Top Four Membership Probability (%)": assignments.get(film.id)?.topFourConfidence,
+      ...(ranking.includeTopFour ? {
+        "Top Four Position": assignments.get(film.id)?.rank <= 4 ? assignments.get(film.id)?.rank : "",
+        "Top Four Membership Probability (%)": assignments.get(film.id)?.topFourConfidence,
+      } : {}),
       "Expected Rank": assignments.get(film.id)?.expectedRank,
       "Rank 5th Percentile": assignments.get(film.id)?.rankLow,
       "Rank 95th Percentile": assignments.get(film.id)?.rankHigh,
@@ -701,6 +708,7 @@ export default function App() {
   const [uploadError, setUploadError] = useState("");
   const [confidenceLevel, setConfidenceLevel] = useState(DEFAULT_CONFIDENCE);
   const [budgetMinutes, setBudgetMinutes] = useState(60);
+  const [includeTopFour, setIncludeTopFour] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const pendingSaveRef = useRef(null);
 
@@ -713,7 +721,7 @@ export default function App() {
   const distribution = useMemo(() => distributionFromProbabilities(probabilities, binCount), [probabilities, binCount]);
   const deferredDistribution = useDeferredValue(distribution);
   const orderedFilms = useMemo(() => sortFilms(films), [films]);
-  const ranking = useMemo(() => analyzeRanking(orderedFilms, quotasFor(orderedFilms.length, deferredDistribution), history, { presorted: true, confidenceLevel, budgetMinutes }), [orderedFilms, deferredDistribution, history, confidenceLevel, budgetMinutes]);
+  const ranking = useMemo(() => analyzeRanking(orderedFilms, quotasFor(orderedFilms.length, deferredDistribution), history, { presorted: true, confidenceLevel, includeTopFour, budgetMinutes }), [orderedFilms, deferredDistribution, history, confidenceLevel, includeTopFour, budgetMinutes]);
   const { assignments, quotas, sorted, nextPair } = ranking;
   const distributionMovieCount = sorted.length || Math.max(0, Number(sampleSize) || 0);
   const counts = useMemo(
@@ -766,6 +774,7 @@ export default function App() {
       if (saved?.films?.length) setFilms(saved.films);
       if (saved?.history?.length) setHistory(saved.history);
       setConfidenceLevel(normalizeConfidence(saved?.schemaVersion === 3 ? saved?.qualityTarget : undefined));
+      setIncludeTopFour(saved?.includeTopFour === true);
       if (Number.isFinite(saved?.budgetMinutes)) setBudgetMinutes(Math.max(5, Math.min(180, saved.budgetMinutes)));
       if (typeof saved?.seedFromExistingRatings === "boolean") setSeedFromExistingRatings(saved.seedFromExistingRatings);
     } catch {
@@ -777,10 +786,10 @@ export default function App() {
 
   useEffect(() => {
     if (!hydrated) return;
-    pendingSaveRef.current = { schemaVersion: 3, points, allowHalfStars, presetName, sampleSize, films, history, seedFromExistingRatings, qualityTarget: confidenceLevel, budgetMinutes };
+    pendingSaveRef.current = { schemaVersion: 3, points, allowHalfStars, presetName, sampleSize, films, history, seedFromExistingRatings, qualityTarget: confidenceLevel, includeTopFour, budgetMinutes };
     const timer = setTimeout(() => persistSession(pendingSaveRef.current), 250);
     return () => clearTimeout(timer);
-  }, [hydrated, points, allowHalfStars, presetName, sampleSize, films, history, seedFromExistingRatings, confidenceLevel, budgetMinutes]);
+  }, [hydrated, points, allowHalfStars, presetName, sampleSize, films, history, seedFromExistingRatings, confidenceLevel, includeTopFour, budgetMinutes]);
 
   useEffect(() => {
     const flush = () => persistSession(pendingSaveRef.current);
@@ -1211,7 +1220,7 @@ export default function App() {
             </div>
           </section>
 
-          <ConfidenceControl confidenceLevel={confidenceLevel} onChange={setConfidenceLevel} budgetMinutes={budgetMinutes} onBudgetChange={setBudgetMinutes} />
+          <ConfidenceControl includeTopFour={includeTopFour} onTopFourChange={setIncludeTopFour} confidenceLevel={confidenceLevel} onChange={setConfidenceLevel} budgetMinutes={budgetMinutes} onBudgetChange={setBudgetMinutes} />
 
           <UploadPanel
             onChooseFile={() => fileInputRef.current?.click()}
@@ -1374,12 +1383,14 @@ export default function App() {
                   <div key={`${nextPair.left.id}-${nextPair.right.id}-${history.length}`} className="grid gap-4 md:grid-cols-2">
                     <FilmChoiceCard
                       film={nextPair.left}
+                      includeTopFour={includeTopFour}
                       assignment={assignments.get(nextPair.left.id)}
                       onPick={handlePick}
                       side="Choice A"
                     />
                     <FilmChoiceCard
                       film={nextPair.right}
+                      includeTopFour={includeTopFour}
                       assignment={assignments.get(nextPair.right.id)}
                       onPick={handlePick}
                       side="Choice B"
@@ -1410,13 +1421,13 @@ export default function App() {
                       <p className="mt-2 text-xs leading-5 text-slate-400">Under the approximate preference model, about {Math.round(ranking.expectedMisplacements)} films may belong in a different tier. The model estimates an average rating difference of {ranking.expectedStarError.toFixed(2)} stars. Every answer is fallible evidence. Results and probabilities update throughout the session; you do not need to finish to export.</p>
                     </div>
                     <p className="text-sm text-slate-300">{matchCount} / {ranking.comparisonBudget} comparisons · about {Math.ceil(ranking.remainingMinutes)} minutes left at three seconds per answer</p>
-                    <div className="text-sm text-slate-300">
+                    {includeTopFour && <div className="text-sm text-slate-300">
                       <h3 className="font-semibold">Your top {Math.min(4, activeFilmCount)}</h3>
                       <p className="my-2 text-xs text-slate-400">{ranking.topFourConfidence}% average top-four membership probability · {ranking.topFourFinal ? "Model target met" : "Provisional order"}</p>
                       <ol className="list-inside list-decimal space-y-1">{sorted.slice(0, 4).map((film) => <li key={film.id}>{filmLabel(film)} {`${ranking.assignments.get(film.id)?.topFourConfidence}%`}</li>)}</ol>
                       <p className="mt-3 text-xs font-semibold text-slate-400">Other contenders</p>
                       <ul className="mt-1 space-y-1 text-xs text-slate-400">{sorted.slice(4).filter(film=>assignments.get(film.id)?.topFourProbability>0).sort((a,b)=>assignments.get(b.id).topFourProbability-assignments.get(a.id).topFourProbability).slice(0,4).map(film=><li key={film.id}>{filmLabel(film)} · {assignments.get(film.id)?.topFourConfidence}%</li>)}</ul>
-                    </div>
+                    </div>}
                   </div>
                 </section>
               </aside>
