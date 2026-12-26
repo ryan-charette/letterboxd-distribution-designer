@@ -155,3 +155,34 @@ test('migration drops obsolete full snapshots and replays skips compactly',()=>{
  assert.ok(result.history.every(match=>!('before' in match)&&!('after' in match)));
  assert.deepEqual(rebuildPreferences(result.films,result.history),result);
 });
+
+test('information-gain pairing discounts old answers and honors recent-pair cooldown',()=>{
+ const films=Array.from({length:12},(_,i)=>({...film(String(i)),mu:(i%5)*.1,variance:.2+(i%7)*.3}));
+ const buckets=[{rating:4,quota:6},{rating:2,quota:6}];
+ const pairs=films.flatMap((a,i)=>films.slice(i+1).map(b=>[a,b]));
+ const key=(a,b)=>[a,b].sort().join('::');
+ const history=Array.from({length:60},(_,i)=>{
+   const [a,b]=pairs[(i*13)%pairs.length];
+   return i%4===0?{aId:a.id,bId:b.id,skipped:true}:{aId:a.id,bId:b.id,winnerId:a.id,loserId:b.id};
+ });
+ const eligible=pairs.filter(([a,b])=>history.length-history.findLastIndex(m=>key(m.aId,m.bId)===key(a.id,b.id))>=24||
+   !history.some(m=>key(m.aId,m.bId)===key(a.id,b.id)));
+ const score=(a,b)=>{
+   const repeats=history.filter(m=>!m.skipped&&key(m.aId,m.bId)===key(a.id,b.id)).length;
+   return .5*Math.log1p(observation(a,b).information*(a.variance+b.variance)/Math.sqrt(1+repeats));
+ };
+ const max=Math.max(...eligible.map(([a,b])=>score(a,b)));
+ const off=analyzeRanking(films,buckets,history,{confidenceLevel:99}).nextPair;
+ const on=analyzeRanking(films,buckets,history,{confidenceLevel:99,includeTopFour:true}).nextPair;
+ assert.ok(eligible.some(([a,b])=>key(a.id,b.id)===key(off.left.id,off.right.id)));
+ assert.ok(Math.abs(score(off.left,off.right)-max)<1e-12);
+ assert.deepEqual(on,off);
+});
+
+test('when all tiny-library pairs cool down, least recently shown pair returns',()=>{
+ const films=['a','b','c'].map(id=>film(id));
+ const buckets=[{rating:5,quota:1},{rating:1,quota:2}];
+ const history=[{aId:'a',bId:'c',skipped:true},{aId:'a',bId:'b',skipped:true},{aId:'b',bId:'c',skipped:true}];
+ const pair=analyzeRanking(films,buckets,history,{confidenceLevel:99}).nextPair;
+ assert.deepEqual([pair.left.id,pair.right.id].sort(),['a','c']);
+});

@@ -36,3 +36,14 @@ test('exports wait for a deferred curve update to finish',()=>{
  const html=renderToString(React.createElement(ResultsTable,{ranking,pending:true}));
  assert.match(html,/<button[^>]*disabled=""[^>]*>Updating estimates…<\/button>/);
 });
+
+test('top-four control is opt-in and describes information-gain pairing',()=>{
+ const props={confidenceLevel:90,budgetMinutes:60,onChange:()=>{},onBudgetChange:()=>{},onTopFourChange:()=>{}};
+ const off=renderToString(React.createElement(ConfidenceControl,{...props,includeTopFour:false}));
+ const on=renderToString(React.createElement(ConfidenceControl,{...props,includeTopFour:true}));
+ assert.match(off,/Include top four in results and CSV/);
+ assert.doesNotMatch(off,/<input[^>]*type="checkbox"[^>]*checked/);
+ assert.match(on,/<input[^>]*type="checkbox"[^>]*checked/);
+ assert.match(off,/estimated information gain, regardless of the top-four setting/);
+ assert.doesNotMatch(off,/favorites receive extra attention/);
+ });

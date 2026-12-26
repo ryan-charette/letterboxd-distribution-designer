@@ -574,7 +574,7 @@ export function ConfidenceControl({includeTopFour, onTopFourChange, confidenceLe
     <div>
       <label htmlFor="time-budget" className="flex justify-between text-sm font-semibold"><span>Time budget</span><span>{budgetMinutes} minutes · {budgetMinutes*20} comparisons</span></label>
       <input id="time-budget" type="range" min="5" max="180" step="5" value={budgetMinutes} onChange={event=>onBudgetChange(Number(event.target.value))} className="mt-3 w-full accent-brand-400" aria-describedby="budget-help" />
-      <p id="budget-help" className="text-xs leading-5 text-slate-400">Assumes three seconds per answer. Stop at your budget even if the accuracy target is not reached; increase it to keep refining. Your favorites receive extra attention, with broad coverage preserved.</p>
+      <p id="budget-help" className="text-xs leading-5 text-slate-400">Assumes three seconds per answer. Stop at your budget even if the accuracy target is not reached; increase it to keep refining. Eligible pairs are selected by estimated information gain, regardless of the top-four setting.</p>
     </div>
   </section>;
 }
