@@ -6,7 +6,7 @@ Everything runs in your browser. CSV data, answers, and preferences remain local
 
 ## Quick start
 
-Download the repository ZIP, unzip it, and open `letterboxd-distribution-designer.html`. No server or installation is required. For the latest pairing and optional top-four settings, rebuild this file with `npm run build:standalone` first.
+Download the repository ZIP, unzip it, and open `letterboxd-distribution-designer.html`. No server or installation is required. The standalone includes information-gain pairing and the optional top-four setting.
 
 1. Shape the target curve and select whole-star or half-star bins.
 2. Upload `ratings.csv`, `watched.csv`, or `diary.csv`. Imported ratings provide useful prior information when available; `ratings.csv` is the recommended source for the time-budget goal.
